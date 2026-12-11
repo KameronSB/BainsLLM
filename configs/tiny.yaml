@@ -21,4 +21,4 @@ training:
 data:
   dataset_name: historical_50m
   tokenizer: byte_bpe
-  vocab_size: 1000
+  vocab_size: 2000

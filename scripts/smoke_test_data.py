@@ -4,13 +4,16 @@ from bainsllm.data.dataset import TokenDataset
 cfg = load_config("configs/tiny.yaml")
 text = "banana banana\n" * 100
 
-dataset = TokenDataset.from_text(
-    text,
-    train_split=cfg.data.train_split,
-    kind=cfg.data.tokenizer,
-    vocab_size=cfg.data.vocab_size,
+dataset = TokenDataset.from_historical(cfg.data)
+
+x, y = dataset.get_batch(
+    split="val",
+    batch_size=2,
+    block_size=cfg.model.block_size,
 )
 
-print("Tokenizer used:", type(dataset.tokenizer).__name__)
-print("Requested vocabulary size:", cfg.data.vocab_size)
-print("Actual vocabulary size:", dataset.vocab_size)
+assert x[:, 1:].equal(y[:, :-1])
+
+print(f"Selected vocabulary: {cfg.data.vocab_size}")
+print(f"Loaded vocabulary:   {dataset.vocab_size}")
+print(f"Batch shape:         {tuple(x.shape)}")

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from pathlib import Path
 
 import torch
 
+from bainsllm.config import DataConfig
 from bainsllm.data.char_tokenizer import CharTokenizer
 from bainsllm.data.byte_bpe import ByteBPETokenizer
 
@@ -43,6 +46,39 @@ class TokenDataset:
         return cls(
             train_ids=torch.tensor(tokenizer.encode(train_text), dtype=torch.long),
             val_ids=torch.tensor(tokenizer.encode(val_text), dtype=torch.long),
+            tokenizer=tokenizer,
+        )
+
+    @classmethod
+    def from_historical(cls, data: DataConfig) -> "TokenDataset":
+        if data.tokenizer != "byte_bpe":
+            raise ValueError("The historical loader expects a byte_bpe tokenizer.")
+
+        tokenizer_path = (
+            Path("data/processed")
+            / data.dataset_name
+            / f"byte_bpe-{data.vocab_size}"
+            / "tokenizer.json"
+        )
+        tokenizer = ByteBPETokenizer.load(tokenizer_path)
+        corpus_dir = Path("data/raw") / data.dataset_name
+
+        def encode_split(filename: str) -> torch.Tensor:
+            books = []
+            with (corpus_dir / filename).open(encoding="utf-8") as rows:
+                for line in rows:
+                    text = json.loads(line)["text"]
+                    ids = tokenizer.encode(text)
+                    ids.append(tokenizer.eos_id)
+                    books.append(torch.tensor(ids, dtype=torch.long))
+
+            if not books:
+                raise ValueError(f"No books found in {filename}")
+            return torch.cat(books)
+
+        return cls(
+            train_ids=encode_split("train.jsonl"),
+            val_ids=encode_split("validation.jsonl"),
             tokenizer=tokenizer,
         )
 
