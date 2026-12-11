@@ -16,4 +16,9 @@ training:
   grad_clip: 1.0
   device: cuda
 
-data: {}
+# data: {}
+
+data:
+  dataset_name: historical_50m
+  tokenizer: byte_bpe
+  vocab_size: 1000

@@ -19,8 +19,14 @@ __pycache__/
 
 !/data/processed/
 !/data/processed/historical_50m/
+!/data/processed/historical_50m/byte_bpe-1000/
+!/data/processed/historical_50m/byte_bpe-1000/tokenizer.json
 !/data/processed/historical_50m/byte_bpe-2000/
 !/data/processed/historical_50m/byte_bpe-2000/tokenizer.json
+!/data/processed/historical_50m/byte_bpe-4000/
+!/data/processed/historical_50m/byte_bpe-4000/tokenizer.json
+!/data/processed/historical_50m/byte_bpe-8000/
+!/data/processed/historical_50m/byte_bpe-8000/tokenizer.json
 
 # Runs / checkpoints
 runs/*
