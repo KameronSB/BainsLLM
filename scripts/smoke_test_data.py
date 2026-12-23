@@ -1,19 +1,26 @@
+import torch
+
 from bainsllm.config import load_config
 from bainsllm.data.dataset import TokenDataset
+from bainsllm.utils.device import get_device
 
 cfg = load_config("configs/tiny.yaml")
-text = "banana banana\n" * 100
-
 dataset = TokenDataset.from_historical(cfg.data)
+device = get_device() if cfg.training.device == "cuda" else torch.device(cfg.training.device)
+shape = (cfg.training.batch_size, cfg.model.block_size)
+print(f"Vocabulary: {dataset.vocab_size:,} IDs")
+print(f"Device: {device} (configured: {cfg.training.device})")
 
-x, y = dataset.get_batch(
-    split="val",
-    batch_size=2,
-    block_size=cfg.model.block_size,
-)
-
-assert x[:, 1:].equal(y[:, :-1])
-
-print(f"Selected vocabulary: {cfg.data.vocab_size}")
-print(f"Loaded vocabulary:   {dataset.vocab_size}")
-print(f"Batch shape:         {tuple(x.shape)}")
+for split in ("train", "val"):
+    x, y = dataset.get_batch(
+        split=split,
+        batch_size=cfg.training.batch_size,
+        block_size=cfg.model.block_size,
+        device=device,
+    )
+    assert x.shape == y.shape == shape
+    assert x.dtype == y.dtype == torch.long
+    assert x.device == y.device and x.device.type == device.type
+    assert x[:, 1:].equal(y[:, :-1])
+    assert not (x == dataset.tokenizer.eos_id).any()
+    print(f"{split}: x {tuple(x.shape)}, y {tuple(y.shape)}, {x.dtype}")

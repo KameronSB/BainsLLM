@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
-from pathlib import Path
 
 import torch
 
 from bainsllm.config import DataConfig
-from bainsllm.data.char_tokenizer import CharTokenizer
 from bainsllm.data.byte_bpe import ByteBPETokenizer
+from bainsllm.data.char_tokenizer import CharTokenizer
+from bainsllm.data.historical import load_split, load_tokenizer
 
 
 @dataclass
@@ -16,6 +15,8 @@ class TokenDataset:
     train_ids: torch.Tensor
     val_ids: torch.Tensor
     tokenizer: CharTokenizer | ByteBPETokenizer
+    train_boundaries: torch.Tensor | None = None
+    val_boundaries: torch.Tensor | None = None
 
     @classmethod
     def from_text(
@@ -25,7 +26,7 @@ class TokenDataset:
         *,
         kind: str = "byte_bpe",
         vocab_size: int = 2000,
-    ) -> "TokenDataset":
+    ) -> TokenDataset:
         if not 0.0 < train_split < 1.0:
             raise ValueError("train_split must be between 0 and 1")
 
@@ -50,36 +51,16 @@ class TokenDataset:
         )
 
     @classmethod
-    def from_historical(cls, data: DataConfig) -> "TokenDataset":
-        if data.tokenizer != "byte_bpe":
-            raise ValueError("The historical loader expects a byte_bpe tokenizer.")
-
-        tokenizer_path = (
-            Path("data/processed")
-            / data.dataset_name
-            / f"byte_bpe-{data.vocab_size}"
-            / "tokenizer.json"
-        )
-        tokenizer = ByteBPETokenizer.load(tokenizer_path)
-        corpus_dir = Path("data/raw") / data.dataset_name
-
-        def encode_split(filename: str) -> torch.Tensor:
-            books = []
-            with (corpus_dir / filename).open(encoding="utf-8") as rows:
-                for line in rows:
-                    text = json.loads(line)["text"]
-                    ids = tokenizer.encode(text)
-                    ids.append(tokenizer.eos_id)
-                    books.append(torch.tensor(ids, dtype=torch.long))
-
-            if not books:
-                raise ValueError(f"No books found in {filename}")
-            return torch.cat(books)
-
+    def from_historical(cls, data: DataConfig) -> TokenDataset:
+        tokenizer, directory, fingerprint = load_tokenizer(data)
+        train, train_boundaries = load_split(directory, "train", fingerprint)
+        val, val_boundaries = load_split(directory, "validation", fingerprint)
         return cls(
-            train_ids=encode_split("train.jsonl"),
-            val_ids=encode_split("validation.jsonl"),
+            train_ids=torch.from_numpy(train),
+            val_ids=torch.from_numpy(val),
             tokenizer=tokenizer,
+            train_boundaries=torch.tensor(train_boundaries),
+            val_boundaries=torch.tensor(val_boundaries),
         )
 
     @property
@@ -94,25 +75,32 @@ class TokenDataset:
         device: str | torch.device = "cpu",
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if split == "train":
-            data = self.train_ids
+            data, boundaries = self.train_ids, self.train_boundaries
         elif split == "val":
-            data = self.val_ids
+            data, boundaries = self.val_ids, self.val_boundaries
         else:
             raise ValueError("split must be either 'train' or 'val'.")
 
-        if len(data) <= block_size:
-            raise ValueError(
-                f"Dataset split is too small for block_size={block_size}. "
-                f"Split length is {len(data)}."
-            )
+        if batch_size <= 0 or block_size <= 0:
+            raise ValueError("batch_size and block_size must be positive.")
+        if boundaries is None:  # Each from_text split is one document.
+            boundaries = torch.tensor([0, len(data)])
 
-        starts = torch.randint(
-            low=0,
-            high=len(data) - block_size,
-            size=(batch_size,),
-        )
+        # A window needs block_size inputs plus one final target in the same book.
+        counts = (boundaries.diff() - block_size).clamp_min(0)
+        cumulative = counts.cumsum(0)
+        total = cumulative[-1].item()
+        if total == 0:
+            raise ValueError(f"No document in {split} is long enough for block_size={block_size}.")
 
-        x = torch.stack([data[i : i + block_size] for i in starts])
-        y = torch.stack([data[i + 1 : i + block_size + 1] for i in starts])
+        # Number all valid starts consecutively. right=True skips books with zero starts.
+        ranks = torch.randint(total, (batch_size,))
+        books = torch.searchsorted(cumulative, ranks, right=True)
+        first_ranks = cumulative - counts
+        local_starts = ranks - first_ranks[books]
+        starts = boundaries[books] + local_starts
 
-        return x.to(device), y.to(device)
+        # unfold is a view. Only the selected windows are copied and converted to long.
+        windows = data.unfold(0, block_size + 1, 1).index_select(0, starts)
+        windows = windows.to(device=device, dtype=torch.long)
+        return windows[:, :-1].contiguous(), windows[:, 1:].contiguous()
