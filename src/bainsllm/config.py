@@ -10,14 +10,13 @@ import yaml
 @dataclass(frozen=True)
 class ModelConfig:
     name: str
-    vocab_size: int
     block_size: int
     n_layers: int
     n_heads: int
     n_embd: int
     dropout: float
     use_rope: bool = False
-
+    vocab_size: int | None = None
 
 @dataclass(frozen=True)
 class TrainingConfig:
@@ -32,8 +31,9 @@ class TrainingConfig:
 
 @dataclass(frozen=True)
 class DataConfig:
-    dataset_name: str
-    tokenizer: str
+    dataset_name: str = "historical_50m"
+    tokenizer: str = "byte_bpe"
+    vocab_size: int = 2000
     train_split: float = 0.9
 
 
@@ -53,5 +53,5 @@ def load_config(path: str | Path) -> Config:
     return Config(
         model=ModelConfig(**raw["model"]),
         training=TrainingConfig(**raw["training"]),
-        data=DataConfig(**raw["data"]),
+        data=DataConfig(**(raw.get("data") or {})),
     )
